@@ -16,9 +16,13 @@
 package com.rovio.ingest;
 
 import com.google.common.collect.ImmutableSet;
+import com.rovio.ingest.reader.DruidScan;
+import com.rovio.ingest.reader.ReaderContext;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.spark.sql.connector.catalog.SupportsRead;
 import org.apache.spark.sql.connector.catalog.SupportsWrite;
 import org.apache.spark.sql.connector.catalog.TableCapability;
+import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.connector.write.LogicalWriteInfo;
 import org.apache.spark.sql.connector.write.WriteBuilder;
 import org.apache.spark.sql.types.StructType;
@@ -27,16 +31,26 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import java.util.Map;
 import java.util.Set;
 
-public class DruidTable implements SupportsWrite {
-  private final WriterContext param;
+public class DruidTable implements SupportsWrite, SupportsRead {
+  private final StructType schema;
+  private final Map<String, String> options;
 
-  public DruidTable(Map<String, String> map) {
-    this.param = WriterContext.from(new CaseInsensitiveStringMap(map), DateTimes.nowUtc().toString());
+  public DruidTable(StructType schema, Map<String, String> options) {
+    this.schema = schema;
+    this.options = options;
   }
 
   @Override
   public WriteBuilder newWriteBuilder(LogicalWriteInfo logicalWriteInfo) {
+    // Built here rather than in the constructor: WriterContext requires write-only options that a
+    // reader has no reason to set.
+    WriterContext param = WriterContext.from(new CaseInsensitiveStringMap(options), DateTimes.nowUtc().toString());
     return new DruidDataSourceWriterBuilder(logicalWriteInfo.schema(), param);
+  }
+
+  @Override
+  public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
+    return new DruidScan(schema, ReaderContext.from(options));
   }
 
   @Override
@@ -46,9 +60,8 @@ public class DruidTable implements SupportsWrite {
 
   @Override
   public StructType schema() {
-    // Return empty StructType as this value is not really used, because library doesn't support reading from Druid.
-    // However, it cannot return null as Spark fails with NPE.
-    return new StructType();
+    // Empty for writes (see DruidSource#inferSchema), the inferred segment schema for reads.
+    return schema;
   }
 
   @Override
@@ -56,6 +69,7 @@ public class DruidTable implements SupportsWrite {
     return ImmutableSet.of(
             // Druid allows different schemas for segments and combines them.
             TableCapability.ACCEPT_ANY_SCHEMA,
+            TableCapability.BATCH_READ,
             TableCapability.BATCH_WRITE,
             TableCapability.TRUNCATE);
   }

@@ -15,6 +15,8 @@
  */
 package com.rovio.ingest;
 
+import com.rovio.ingest.reader.ReaderContext;
+import com.rovio.ingest.reader.SegmentSchema;
 import org.apache.spark.sql.connector.catalog.Table;
 import org.apache.spark.sql.connector.catalog.TableProvider;
 import org.apache.spark.sql.connector.expressions.Transform;
@@ -28,12 +30,17 @@ public class DruidSource implements TableProvider {
 
     @Override
     public StructType inferSchema(CaseInsensitiveStringMap caseInsensitiveStringMap) {
+        // Spark calls this for writes too, and inferring a schema means opening a segment, so the
+        // read path is opt-in on the presence of the read interval option.
+        if (ReaderContext.isReadRequested(caseInsensitiveStringMap)) {
+            return SegmentSchema.infer(ReaderContext.from(caseInsensitiveStringMap));
+        }
         return new StructType();
     }
 
     @Override
     public Table getTable(StructType structType, Transform[] transforms, Map<String, String> map) {
-        return new DruidTable(map);
+        return new DruidTable(structType, map);
     }
 
     public boolean supportsExternalMetadata() {
